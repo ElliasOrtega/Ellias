@@ -6,12 +6,17 @@ RS-485 serial port at a time. Then, from the project folder:
     venv/bin/python tools/write_test.py              # safe tests only
     venv/bin/python tools/write_test.py --relay      # also click the relay closed/open
     venv/bin/python tools/write_test.py --ac         # also turn AC output off for 5 s, then on
+    venv/bin/python tools/write_test.py --hvd        # also test whether HVD/HVR can be written
 
 The safe tests change nothing on the inverter:
   1. read the run state                        (FC 04 - proves the link works)
   2. "clear alarms" coil 0x0015                (FC 05 - a coil write)
   3. read the LVD/LVR/alarm settings 0xE003    (FC 03 - EEPROM read)
   4. write the LVD setting back unchanged      (FC 06 - EEPROM write, same value)
+
+The --hvd test checks the spec's "Write Allowed: no" on HVD (0xE008) and HVR
+(0xE009): it lowers each by 0.05 V, reads it back to see if the inverter
+really stored it, then writes the original value back.
 
 Each step prints OK or FAILED with the reason the inverter gave.
 """
@@ -38,6 +43,7 @@ REASONS = {
 RUN_STATE, RELAY_STATE = 0x005C, 0x005F
 COIL_OFF, COIL_ON, COIL_CLEAR_ALARMS, COIL_RELAY = 0x0010, 0x0011, 0x0015, 0x0019
 EEPROM_LVD = 0xE003
+EEPROM_HVD, EEPROM_HVR = 0xE008, 0xE009
 
 
 def client():
@@ -112,6 +118,28 @@ def main():
         if step("6b. AC output ON (FC 05, 0x0011 = ON)", lambda: c.write_coil(COIL_ON, True, device_id=DEV)):
             time.sleep(5)
             print(f"  run_state after 5 s = {read_reg(c, RUN_STATE)} (expect 1)")
+
+    if "--hvd" in args:
+        for step_no, (name, address) in enumerate((("HVD", EEPROM_HVD), ("HVR", EEPROM_HVR)), start=1):
+            rr = step(f"7{'ab'[step_no - 1]}. {name}: read (FC 03, 0x{address:04X})",
+                      lambda: c.read_holding_registers(address, count=1, device_id=DEV))
+            if rr is None:
+                continue
+            original = rr.registers[0]
+            trial = original - 5   # 0.05 V lower
+            print(f"  {name} = {original / 100:.2f} V; trying {trial / 100:.2f} V")
+            if step(f"   write {trial / 100:.2f} V (FC 06)", lambda: c.write_register(address, trial, device_id=DEV)):
+                time.sleep(1)
+                back = c.read_holding_registers(address, count=1, device_id=DEV)
+                now = None if back.isError() else back.registers[0]
+                if now == trial:
+                    print(f"  read back {now / 100:.2f} V -> {name} IS writable on this inverter")
+                else:
+                    shown = "unreadable" if now is None else f"{now / 100:.2f} V"
+                    print(f"  read back {shown} -> accepted but NOT stored: {name} is not writable")
+                if now != original:
+                    step(f"   restore {original / 100:.2f} V (FC 06)",
+                         lambda: c.write_register(address, original, device_id=DEV))
 
     c.close()
     print("\nDone. Send a photo of this output if anything says FAILED.")

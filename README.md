@@ -18,7 +18,7 @@ and **serves** it to the dashboard.
 It also works the **other way**, which is *Cloud Control*. The poller
 subscribes to an MQTT command topic. When the cloud (or the dashboard) sends a
 command, the poller turns it into a Modbus **write**: coils (FC 05) to turn
-the inverter on or off, switch the relay, or clear faults, and EEPROM
+the inverter on or off or clear faults, and EEPROM
 registers (FC 06) for the battery-protection settings.
 
 ```
@@ -85,7 +85,6 @@ register to check.
 | Name | Kind | Modbus | Effect |
 |---|---|---|---|
 | `inverter_on` | switch | coil 0x0011 on / 0x0010 off (FC 05) | Turn the AC output on (1) or off (0) |
-| `relay_closed` | switch | coil 0x0019 (FC 05) | Close (1) or open (0) the auxiliary relay |
 | `clear_faults` | action | coil 0x0014 (FC 05) | Clear faults |
 | `clear_alarms` | action | coil 0x0015 (FC 05) | Clear alarms |
 | `reset_kwh` | action | coil 0x0012 (FC 05) | Reset the resettable kWh counter |

@@ -487,14 +487,19 @@ function buildControls(defs, values) {
       const label = document.createElement("label"); label.textContent = def.label || def.name;
       const sw = document.createElement("div"); sw.className = "switch";
       const on = document.createElement("button"), off = document.createElement("button");
-      on.textContent = def.name === "relay_closed" ? "Closed" : "On";
-      off.textContent = def.name === "relay_closed" ? "Open" : "Off";
+      on.textContent = "On"; off.textContent = "Off";
       let cur = values[def.name];
       const paint = () => { on.className = cur === 1 ? "sel-on" : ""; off.className = cur === 0 ? "sel-off" : ""; };
       const send = async v => {
         on.disabled = off.disabled = true;
-        if (await sendCommand({ [def.name]: v }, `${def.label} ${v ? on.textContent : off.textContent}`)) {
+        const what = `${def.label} ${v ? on.textContent : off.textContent}`;
+        if (await sendCommand({ [def.name]: v }, what)) {
           cur = controlValues[def.name] ?? v; paint();
+          if (controlValues[def.name] !== undefined && controlValues[def.name] !== v) {
+            setCtlMsg(`${what}: the inverter accepted the command, but it still reports ` +
+              `${controlValues[def.name] ? on.textContent : off.textContent}. Something on the inverter is overriding it ` +
+              "(for the AC output: check DIP 1 and the mode switch).", "err");
+          }
         }
         on.disabled = off.disabled = false;
       };

@@ -92,6 +92,18 @@ register to check.
 | `low_voltage_disconnect` | setting | EEPROM 0xE003 (FC 06), ×0.01 V | LVD |
 | `low_voltage_reconnect` | setting | EEPROM 0xE004 (FC 06), ×0.01 V | LVR |
 | `lvd_warning_voltage` | setting | EEPROM 0xE005 (FC 06), ×0.01 V | Low-voltage alarm (beep) |
+| `lvd_warning_time` | setting | EEPROM 0xE002 (FC 06), s | Delay before LVD disconnects |
+| `start_lvd` | setting | EEPROM 0xE00C (FC 06), ×0.01 V | Immediate disconnect voltage (no delay) |
+| `modbus_id` | setting | EEPROM 0xE117 (FC 06) | Modbus device ID (1–247). The poller tries the new ID right away and, if the inverter answers, switches to it and saves it to `config.json`. |
+| `software_reset` | action | coil 0x00FF (FC 05) | Reset control (restarts the controller, settings kept) |
+| `high_voltage_disconnect` / `high_voltage_reconnect` | read-only | EEPROM 0xE008 / 0xE009 (FC 03) | HVD / HVR. The spec marks them not writable, so they are displayed only. |
+
+**Apply settings** sends only the settings you changed (each write is an EEPROM
+write). A setting whose current value lies outside its slider range stays locked.
+
+Battery voltage **min/max** (today and all-time) is shown on the Battery tile
+and served at `GET /api/stats`. The SureSine 2 has no min/max registers, so
+these come from the readings the poller saved.
 
 Setting limits (min/max in `register_map.json`) are for the **12 V** model.
 Double them for a 24 V model and quadruple them for 48 V. Out-of-range values

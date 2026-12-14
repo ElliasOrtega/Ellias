@@ -76,6 +76,19 @@ class ReadingStore:
             out.append(d)
         return out
 
+    def extremes(self, column, since=None):
+        """Return {"min": x, "max": y} of one column, optionally since a timestamp."""
+        if column not in self.columns:
+            raise ValueError(f"unknown column {column!r}")
+        sql = f'SELECT MIN("{column}") AS lo, MAX("{column}") AS hi FROM readings'
+        args = ()
+        if since is not None:
+            sql += " WHERE timestamp >= ?"
+            args = (since,)
+        with self._lock:
+            row = self._conn.execute(sql, args).fetchone()
+        return {"min": row["lo"], "max": row["hi"]}
+
     def row_count(self):
         with self._lock:
             return self._conn.execute("SELECT COUNT(*) AS n FROM readings").fetchone()["n"]

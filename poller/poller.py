@@ -248,15 +248,21 @@ def write_controls(updates):
       action:  truthy -> pulse the action coil (FC 05); falsy is ignored
       setting: number, clamped to min/max, written to EEPROM (FC 06)
 
-    Returns (applied, errors): the commands the inverter accepted, and a
-    readable reason for each one that failed."""
+    Returns (applied, errors, notes): the commands the inverter accepted, a
+    readable reason for each one that failed, and extra information (such as
+    what happened after a Modbus device ID change)."""
     device_id = CONFIG["inverter"]["device_id"]
-    applied, errors = {}, {}
+    applied, errors, notes = {}, {}, {}
     wrote_setting = False
+    new_device_id = None
+    # A device ID change goes last, so every other command in the same batch
+    # still reaches the inverter at its current ID.
+    ordered = sorted(updates.items(),
+                     key=lambda kv: bool(CONTROL_BY_NAME.get(kv[0], {}).get("changes_device_id")))
     try:
         with client_lock:
             c = _ensure_client()
-            for name, value in updates.items():
+            for name, value in ordered:
                 ctl = CONTROL_BY_NAME.get(name)
                 if ctl is None:
                     errors[name] = "unknown control"
@@ -269,6 +275,9 @@ def write_controls(updates):
                     logging.warning("Ignoring non-numeric value for '%s': %r", name, value)
                     continue
 
+                if ctl.get("readonly"):
+                    errors[name] = "read-only: the SureSine 2 spec does not allow writing this setting"
+                    continue
                 if ctl["kind"] == "setting":
                     value = max(ctl.get("min", 0), min(ctl.get("max", 0xFFFF), value))
                     raw = round(value / ctl["scale"]) & 0xFFFF
@@ -294,12 +303,17 @@ def write_controls(updates):
                     continue
                 applied[name] = shown
                 logging.info("control write: %s <- %s", name, shown)
+                if ctl.get("changes_device_id") and int(value) != device_id:
+                    new_device_id = int(value)
     except Exception as exc:
         for name in updates:
             if name not in applied and name not in errors:
                 errors[name] = describe_error(exc)
         logging.warning("Control write failed: %s", exc)
         _reset_client()
+
+    if new_device_id is not None:
+        notes["modbus_id"] = adopt_device_id(device_id, new_device_id)
 
     if applied:
         # Read back straight away so the dashboard/MQTT show the new state now,
@@ -310,7 +324,39 @@ def write_controls(updates):
             except Exception as exc:
                 logging.warning("Settings read-back failed: %s", exc)
         poll_once()
-    return applied, errors
+    return applied, errors, notes
+
+
+def adopt_device_id(old_id, new_id):
+    """After writing a new Modbus ID to the inverter, check whether it already
+    answers on it. If so, use it from now on and save it to config.json, so the
+    poller doesn't lose the inverter; if not, keep the old ID (the change may
+    only take effect after the inverter is power-cycled)."""
+    try:
+        with client_lock:
+            rr = _ensure_client().read_input_registers(
+                REGISTER_MAP[0]["address"], count=1, device_id=new_id)
+        answered = not rr.isError()
+    except Exception:
+        answered = False
+        _reset_client()
+    if not answered:
+        logging.warning("Inverter doesn't answer on new Modbus ID %s yet; keeping ID %s", new_id, old_id)
+        return (f"Saved ID {new_id} in the inverter, but it still answers on ID {old_id}. "
+                f"After you power-cycle the inverter, set inverter.device_id to {new_id} in config.json "
+                f"and restart the poller.")
+    CONFIG["inverter"]["device_id"] = new_id
+    try:
+        path = ROOT / "config.json"
+        cfg = json.loads(path.read_text())
+        cfg["inverter"]["device_id"] = new_id
+        path.write_text(json.dumps(cfg, indent=2) + "\n")
+        saved = "and saved it to config.json"
+    except Exception as exc:
+        logging.warning("Could not save the new device ID to config.json: %s", exc)
+        saved = f"but couldn't save it to config.json ({exc}); set inverter.device_id to {new_id} by hand"
+    logging.info("Inverter now answers on Modbus ID %s; switched to it", new_id)
+    return f"The inverter now answers on ID {new_id}. The poller switched to it {saved}."
 
 
 def poll_once():
@@ -399,9 +445,28 @@ def api_command():
     updates = request.get_json(force=True, silent=True)
     if not isinstance(updates, dict):
         return jsonify({"error": "body must be a JSON object of {control: value}"}), 400
-    applied, errors = write_controls(updates)
+    applied, errors, notes = write_controls(updates)
     status = 200 if applied and not errors else 207 if applied else 400
-    return jsonify({"applied": applied, "errors": errors, "values": control_values()}), status
+    return jsonify({"applied": applied, "errors": errors, "notes": notes,
+                    "values": control_values()}), status
+
+
+@app.get("/api/stats")
+def api_stats():
+    """Minimum and maximum battery voltage, today and over all stored history.
+    The SureSine 2 has no min/max registers, so these come from the readings
+    the poller has saved."""
+    midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+    if store is not None:
+        today = store.extremes("battery_voltage", since=midnight)
+        overall = store.extremes("battery_voltage")
+    else:
+        with lock:
+            vals = [(s["timestamp"], s["battery_voltage"]) for s in history]
+        pick = lambda xs: {"min": min(xs), "max": max(xs)} if xs else {"min": None, "max": None}
+        today = pick([v for t, v in vals if t >= midnight])
+        overall = pick([v for _, v in vals])
+    return jsonify({"battery_voltage": {"today": today, "all": overall}})
 
 
 def main():

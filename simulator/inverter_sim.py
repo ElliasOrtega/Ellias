@@ -138,8 +138,13 @@ class SureSineModel:
             self.eeprom.load(EEPROM_DEFAULTS)
         elif address == C_RELAY:
             self.relay_closed = bool(value)
-        elif address == C_RESET_CONTROL:
-            pass
+        elif address == C_RESET_CONTROL and value:
+            # Software reset: the controller restarts - faults/alarms clear and
+            # the AC output comes back as commanded. EEPROM settings are kept.
+            logging.info("software reset")
+            self.fault = 0
+            self.alarm = 0
+            self.lvd_tripped = False
         else:
             return False
         return True
@@ -349,6 +354,8 @@ class ModbusTCPHandler(socketserver.BaseRequestHandler):
             pdu = self._recv_exact(length - 1)
             if pdu is None or protocol_id != 0:
                 return
+            if unit_id != EEPROM.get(E_MODBUS_ID):
+                continue   # addressed to another device: stay silent, like a real RS-485 slave
             response = self._dispatch(pdu)
             mbap = struct.pack(">HHHB", transaction_id, 0, len(response) + 1, unit_id)
             try:

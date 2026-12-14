@@ -39,11 +39,24 @@
     { "name": "clear_faults", "kind": "action", "label": "Clear faults",  "coil": "0x0014" },
     { "name": "clear_alarms", "kind": "action", "label": "Clear alarms",  "coil": "0x0015" },
     { "name": "reset_kwh",    "kind": "action", "label": "Reset kWh counter", "coil": "0x0012", "confirm": "Reset the resettable kWh counter to zero?" },
+    { "name": "software_reset", "kind": "action", "label": "Software reset", "coil": "0x00FF",
+      "confirm": "Send a software reset (reset control) to the inverter? It restarts its controller, so the AC output may drop for a moment. Settings are kept." },
     { "name": "low_voltage_disconnect", "kind": "setting", "address": "0xE003", "words": 1, "scale": 0.01, "signed": false, "unit": "V",
       "min": 10.0, "max": 12.5, "step": 0.05, "label": "Low voltage disconnect (LVD)" },
     { "name": "low_voltage_reconnect",  "kind": "setting", "address": "0xE004", "words": 1, "scale": 0.01, "signed": false, "unit": "V",
       "min": 11.0, "max": 14.0, "step": 0.05, "label": "Low voltage reconnect (LVR)" },
     { "name": "lvd_warning_voltage",    "kind": "setting", "address": "0xE005", "words": 1, "scale": 0.01, "signed": false, "unit": "V",
-      "min": 10.5, "max": 13.0, "step": 0.05, "label": "Low voltage alarm (beep) voltage" }
+      "min": 10.5, "max": 13.0, "step": 0.05, "label": "Low voltage alarm (beep) voltage" },
+    { "name": "lvd_warning_time",       "kind": "setting", "address": "0xE002", "words": 1, "scale": 1,    "signed": false, "unit": "s",
+      "min": 0, "max": 600, "step": 1, "label": "Low voltage warning timer (delay before LVD)" },
+    { "name": "start_lvd",              "kind": "setting", "address": "0xE00C", "words": 1, "scale": 0.01, "signed": false, "unit": "V",
+      "min": 9.5, "max": 12.0, "step": 0.05, "label": "Start LVD (immediate disconnect, no delay)" },
+    { "name": "high_voltage_disconnect", "kind": "setting", "readonly": true, "address": "0xE008", "words": 1, "scale": 0.01, "signed": false, "unit": "V",
+      "label": "High voltage disconnect (HVD)" },
+    { "name": "high_voltage_reconnect",  "kind": "setting", "readonly": true, "address": "0xE009", "words": 1, "scale": 0.01, "signed": false, "unit": "V",
+      "label": "High voltage reconnect (HVR)" },
+    { "name": "modbus_id",              "kind": "setting", "address": "0xE117", "words": 1, "scale": 1,    "signed": false, "unit": "",
+      "min": 1, "max": 247, "step": 1, "widget": "number", "changes_device_id": true, "label": "Modbus device ID",
+      "confirm": "Change the inverter's Modbus device ID? The poller will try the new ID right away and save it to config.json if the inverter answers on it." }
   ]
 }

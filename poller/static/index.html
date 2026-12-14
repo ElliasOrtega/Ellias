@@ -149,7 +149,8 @@
     <div class="tile"><div class="label">AC output power</div>
       <div class="value" id="tAc">&ndash;</div><div class="note" id="tAcNote"></div></div>
     <div class="tile"><div class="label">Battery</div>
-      <div class="value" id="tBatt">&ndash;</div><div class="note" id="tBattNote"></div></div>
+      <div class="value" id="tBatt">&ndash;</div><div class="note" id="tBattNote"></div>
+      <div class="note" id="tBattRange"></div></div>
     <div class="tile"><div class="label">Heatsink temperature</div>
       <div class="value" id="tTemp">&ndash;</div><div class="note" id="tTempNote"></div></div>
     <div class="tile"><div class="label">Energy delivered</div>
@@ -337,6 +338,12 @@ const DIP = {
   7: ["Ethernet write off", "Ethernet write on"],
   8: ["Bluetooth off", "Bluetooth on"],
 };
+const LOAD_STATE = {   // load_state (0x0010) bits, from the Modbus spec
+  0: "Manual power on", 1: "Manual power off", 2: "Remote switch power on", 3: "Remote switch power off",
+  4: "Fault power off", 5: "Timer power on", 6: "Timer power off", 7: "Low power consumption on",
+  8: "Low power consumption off", 9: "Load overload", 10: "Load short circuit", 11: "HVD fault",
+  12: "LVD fault", 13: "Load high temperature", 14: "Communication power off", 15: "Communication power on",
+};
 const MODE_SWITCH = { 1: "ON (I)", 2: "REMOTE (II)", 3: "OFF (O)" };
 function lvdPreset(s) {   // DIP 5 preset LVD, scaled for 12 / 24 / 48 V systems
   const k = Math.round(s.rated_dc_voltage / 12);
@@ -346,6 +353,8 @@ function setupChips(s, dip) {
   const chip = (cls, text) => `<span class="issue ${cls}"><span class="dot"></span>${text}</span>`;
   const out = [chip("ok", `Mode switch: ${MODE_SWITCH[s.ac_mode_switch] || s.ac_mode_switch}`)];
   if (s.ac_mode_switch === 2) out.push(chip("ok", `Remote input: ${s.remote_switch ? "closed" : "open"}`));
+  const states = bitsSet(s.load_state, LOAD_STATE);
+  out.push(chip(s.load_state & 0x3E10 ? "alarm" : "ok", `Operating state: ${states.length ? states.join(", ") : "none"}`));
   for (const n of [1, 2, 4, 5, 6, 7, 8]) {
     if (n === 5 && !dip(4)) continue;                       // DIP 5 only matters with presets
     if (n === 7 && s.rated_power < 700) continue;           // 700 W models only
@@ -444,8 +453,9 @@ async function sendCommand(payload, what) {
     const errors = Object.entries(data.errors || {}).map(([name, why]) => `${name}: ${why}`);
     if (res.ok) {
       refresh();   // show the effect now instead of at the next 3 s tick
-      if (errors.length) { setCtlMsg(`${what}: partly written. Failed: ${errors.join("; ")}`, "err"); return false; }
-      setCtlMsg(`${what}: written to the inverter ✓`, "ok");
+      const notes = Object.values(data.notes || {}).join(" ");
+      if (errors.length) { setCtlMsg(`${what}: partly written. Failed: ${errors.join("; ")} ${notes}`, "err"); return false; }
+      setCtlMsg(`${what}: written to the inverter ✓ ${notes}`, "ok");
       return true;
     }
     setCtlMsg(errors.length ? `${what} failed: ${errors.join("; ")}` : (data.error || `${what}: the inverter rejected the command`), "err");
@@ -525,39 +535,69 @@ function buildControls(defs, values) {
     const lvdNote = document.createElement("div");
     lvdNote.id = "lvdDipHint"; lvdNote.className = "ctlmsg err"; lvdNote.style.margin = "-2px 0 10px";
     grid.before(lvdNote);
+    let roGrid = null, commGrid = null;   // created on first use
     for (const def of settings) {
+      const target = def.readonly ? (roGrid ||= group("Fixed limits (read-only on the SureSine 2)", body))
+                   : def.changes_device_id ? (commGrid ||= group("Communication", body)) : grid;
       const wrap = document.createElement("div"); wrap.className = "ctl";
       const label = document.createElement("label"); label.textContent = def.label || def.name;
       const row = document.createElement("div"); row.className = "row2";
-      const range = document.createElement("input");
-      range.type = "range"; range.min = def.min; range.max = def.max; range.step = def.step || 1;
       const out = document.createElement("span"); out.className = "val";
-      const digits = (String(def.step || 1).split(".")[1] || "").length;
-      const show = () => out.textContent = Number(range.value).toFixed(digits) + (def.unit ? " " + def.unit : "");
-      // Never start a slider from a made-up value: if the inverter's current
-      // setting hasn't been read yet, keep the slider locked so "Apply" can't
-      // write the slider's minimum to the inverter by accident.
-      const known = values[def.name] !== undefined;
-      range.disabled = !known;
-      range.value = known ? values[def.name] : def.min;
-      show(); if (!known) out.textContent = "not read";
-      range.oninput = () => {
+      const unit = def.unit ? " " + def.unit : "";
+      const digits = def.scale < 1 ? 2 : 0;
+
+      if (def.readonly) {   // display only
+        out.style.textAlign = "left";
+        const set = v => out.textContent = v === undefined ? "not read" : Number(v).toFixed(digits) + unit;
+        set(values[def.name]);
+        row.append(out); wrap.append(label, row); target.appendChild(wrap);
+        settingEls[def.name] = { readonly: true, set };
+        continue;
+      }
+
+      const input = document.createElement("input");
+      input.type = def.widget === "number" ? "number" : "range";
+      input.min = def.min; input.max = def.max; input.step = def.step || 1;
+      if (input.type === "number") { input.style.width = "90px"; input.style.font = "inherit"; }
+      const show = () => out.textContent = input.type === "number" ? "" : Number(input.value).toFixed(digits) + unit;
+      // Never start a control from a made-up value: until the inverter's real
+      // setting has been read - and while it lies outside the adjustable range -
+      // keep the control locked, so "Apply" can't write a value nobody chose.
+      let current;
+      const set = v => {
+        current = v;
+        const ok = v !== undefined && v >= def.min && v <= def.max;
+        input.disabled = !ok;
+        input.value = v !== undefined ? v : def.min;
+        show();
+        if (v === undefined) out.textContent = "not read";
+        else if (!ok) out.textContent = `${Number(v).toFixed(digits)}${unit} (outside ${def.min}–${def.max}${unit}, locked)`;
+      };
+      set(values[def.name]);
+      input.oninput = () => {
         show(); settingsDirty = true;
         document.getElementById("applyBtn").disabled = false; setCtlMsg("unsaved setting changes", "");
       };
-      row.append(range, out); wrap.append(label, row); grid.appendChild(wrap);
+      row.append(input, out); wrap.append(label, row); target.appendChild(wrap);
       settingEls[def.name] = {
-        get: () => Number(range.value),
-        known: () => !range.disabled,
-        set: v => { range.disabled = false; range.value = v; show(); },
+        def, set,
+        changed: () => !input.disabled && Math.abs(Number(input.value) - current) > 1e-6,
+        get: () => Number(input.value),
       };
     }
     const btn = document.getElementById("applyBtn");
     btn.hidden = false;
     btn.onclick = async () => {
+      // Send only the settings that were actually changed: every write is an
+      // EEPROM write on the inverter, so unchanged values aren't rewritten.
       const payload = {};
-      for (const name in settingEls) if (settingEls[name].known()) payload[name] = settingEls[name].get();
-      if (!Object.keys(payload).length) { setCtlMsg("settings haven't been read from the inverter yet", "err"); return; }
+      for (const name in settingEls) {
+        const el = settingEls[name];
+        if (el.readonly || !el.changed()) continue;
+        if (el.def.confirm && !confirm(el.def.confirm)) continue;
+        payload[name] = el.get();
+      }
+      if (!Object.keys(payload).length) { setCtlMsg("no setting changes to apply", ""); return; }
       btn.disabled = true;
       if (await sendCommand(payload, "settings")) { settingsDirty = false; syncControlValues(controlValues); }
       else btn.disabled = false;
@@ -593,6 +633,11 @@ async function refresh() {
       fetch("/api/history").then(r => r.json()),
     ]);
     samples = hist.samples;
+    fetch("/api/stats").then(r => r.json()).then(st => {
+      const t = st.battery_voltage.today, a = st.battery_voltage.all, v = x => x == null ? "–" : x.toFixed(2);
+      document.getElementById("tBattRange").textContent =
+        `today min ${v(t.min)} · max ${v(t.max)} V (all-time ${v(a.min)}–${v(a.max)} V)`;
+    }).catch(() => {});
     for (const s of samples) s.dc_power = s.battery_voltage * s.battery_current;
     updateTiles(live);
     drawPower(); drawVolt(); updateTable();

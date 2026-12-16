@@ -7,8 +7,9 @@ field (field1..field8) to a reading name from register_map.json, e.g.
 
 Design notes:
 - The free tier accepts one update per 15 seconds per channel, so updates are
-  throttled to minimum_interval_seconds (never below 15) without slowing the
-  Modbus poll loop, which keeps polling every few seconds.
+  throttled to minimum_interval_seconds (never below 15) plus a 2 s safety
+  margin, without slowing the Modbus poll loop, which keeps polling every few
+  seconds.
 - Each upload runs in a background thread, so a slow or offline network never
   delays reading the inverter. If an upload is still in progress when the next
   one is due, that sample is skipped rather than queued.
@@ -28,6 +29,10 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 PLACEHOLDER_KEY = "PASTE_YOUR_THINGSPEAK_WRITE_API_KEY_HERE"
+# ThingSpeak times the 15 s limit by when requests arrive, and network delay
+# varies, so updates sent exactly 15 s apart sometimes land 14.9 s apart and
+# are rejected. Keep this much extra spacing.
+SAFETY_MARGIN_SECONDS = 2.0
 VALID_FIELDS = {f"field{i}" for i in range(1, 9)}
 
 
@@ -43,7 +48,7 @@ class ThingSpeakPublisher:
                         or config.get("write_api_key", "")).strip()
         self.url = config.get("update_url", self.UPDATE_URL)
         self.timeout = float(config.get("timeout_seconds", 5))
-        self.minimum_interval = max(15.0, float(config.get("minimum_interval_seconds", 15)))
+        self.minimum_interval = max(15.0, float(config.get("minimum_interval_seconds", 15))) + SAFETY_MARGIN_SECONDS
         self.last_attempt = 0.0
         self._sending = threading.Lock()   # held while an upload is in flight
         self._reported_ok = False

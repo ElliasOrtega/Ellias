@@ -189,7 +189,7 @@ channel. It's off by default. In `config.json` → `thingspeak`:
   power, heatsink temperature, run state and fault. Unknown names are logged
   and skipped.
 - `minimum_interval_seconds`: at least 15 (the free-tier limit). With a 3 s
-  poll, an upload goes out about every 15–18 s.
+  poll and the 2 s safety margin, an upload goes out about every 18 s.
 
 Uploads run in the background, so a slow or offline network never delays
 Modbus polling. The poller logs the first successful upload and every

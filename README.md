@@ -176,6 +176,32 @@ If no broker is running, the poller keeps working and reconnects
 automatically. Set `mqtt.enabled` to `false` to turn MQTT off, or
 `mqtt.accept_commands` to `false` to make it publish-only.
 
+## ThingSpeak (cloud charts)
+
+`poller/thingspeak_publisher.py` uploads up to 8 readings to a ThingSpeak
+channel. It's off by default. In `config.json` → `thingspeak`:
+
+- `enabled`: set to `true`.
+- `write_api_key`: the channel's **Write API Key** (or leave the placeholder and
+  set the `THINGSPEAK_WRITE_API_KEY` environment variable instead, which wins).
+- `fields`: maps `field1`..`field8` to reading names from `register_map.json`.
+  The default is battery voltage, battery current, AC voltage, AC current, AC
+  power, heatsink temperature, run state and fault. Unknown names are logged
+  and skipped.
+- `minimum_interval_seconds`: at least 15 (the free-tier limit). With a 3 s
+  poll, an upload goes out about every 15–18 s.
+
+Uploads run in the background, so a slow or offline network never delays
+Modbus polling. The poller logs the first successful upload and every
+failure (for example "ThingSpeak rejected the update", which usually means
+a wrong key).
+
+Setting up the channel: sign in at thingspeak.mathworks.com → **Channels →
+New Channel** → tick Field 1–8 and name them in the same order as `fields`
+(e.g. "Battery V") → **Save Channel**. The key is on the **API Keys** tab
+(**Write API Key**). To make the charts public, use the **Sharing** tab →
+"Share channel view with everyone". Don't commit the real key to GitHub.
+
 ## Run it (simulator)
 
 ```bash

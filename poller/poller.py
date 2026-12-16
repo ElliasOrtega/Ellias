@@ -8,6 +8,7 @@ then fans the data out three ways:
 
   - stores it in SQLite               (database.py  - persistent history)
   - publishes it to an MQTT broker    (mqtt_publisher.py - pub/sub push)
+  - uploads selected values to ThingSpeak (thingspeak_publisher.py - cloud charts)
   - serves a live web dashboard + JSON API:
         GET  /              dashboard
         GET  /api/live      latest decoded reading
@@ -44,6 +45,7 @@ from pymodbus.client import ModbusSerialClient, ModbusTcpClient
 
 from database import ReadingStore
 from mqtt_publisher import MqttPublisher
+from thingspeak_publisher import ThingSpeakPublisher
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = json.loads((ROOT / "config.json").read_text())
@@ -108,6 +110,7 @@ client_lock = threading.Lock()
 
 store = None      # ReadingStore, set up in main() if database.enabled
 mqtt_pub = None   # MqttPublisher, set up in main()
+thingspeak_pub = None  # ThingSpeakPublisher, set up in main()
 
 
 def build_client():
@@ -384,6 +387,8 @@ def poll_once():
     store_reading(sample)
     if mqtt_pub is not None:
         mqtt_pub.publish(sample)
+    if thingspeak_pub is not None:
+        thingspeak_pub.publish(sample)   # throttled to 15 s, uploads in the background
     if SETTINGS and time.monotonic() - settings_read_at > SETTINGS_REFRESH_SECONDS:
         try:
             read_settings()
@@ -470,7 +475,7 @@ def api_stats():
 
 
 def main():
-    global store, mqtt_pub
+    global store, mqtt_pub, thingspeak_pub
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.info("Register map: %s (%d registers in %d read blocks: %s)",
                  _MAP.get("device", "inverter"), len(REGISTER_MAP), len(READ_BLOCKS),
@@ -483,6 +488,8 @@ def main():
 
     mqtt_pub = MqttPublisher(CONFIG.get("mqtt", {}), command_handler=write_controls)
     mqtt_pub.start()
+    thingspeak_pub = ThingSpeakPublisher(CONFIG.get("thingspeak", {}),
+                                         {r["name"] for r in REGISTER_MAP})
     if CONTROLS:
         logging.info("Cloud Control enabled: %d controls (%s)",
                      len(CONTROLS), ", ".join(CONTROL_BY_NAME))

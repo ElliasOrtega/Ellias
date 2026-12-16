@@ -50,5 +50,22 @@
     "battery_capacity_ah": 100,
     "solar_charger_amps": 15,
     "comment": "Simulates a SureSine 2 300 W / 12 V / 120 V 60 Hz with a 100 Ah battery and a solar charger topping it up by day. time_speed 60 = one simulated day in 24 real minutes; set to 1 for real time."
+  },
+  "thingspeak": {
+    "enabled": false,
+    "write_api_key": "PASTE_YOUR_THINGSPEAK_WRITE_API_KEY_HERE",
+    "fields": {
+      "field1": "battery_voltage",
+      "field2": "battery_current",
+      "field3": "ac_voltage",
+      "field4": "ac_current",
+      "field5": "ac_power",
+      "field6": "heatsink_temp",
+      "field7": "run_state",
+      "field8": "fault"
+    },
+    "minimum_interval_seconds": 15,
+    "timeout_seconds": 5,
+    "comment": "Uploads selected readings to a ThingSpeak channel. Set enabled=true and paste the channel's Write API Key (or set the THINGSPEAK_WRITE_API_KEY environment variable instead). Each field (field1..field8, max 8) maps to a reading name from register_map.json. Uploads are throttled to at least 15 s (free tier) and run in the background, so Modbus polling is not slowed down."
   }
 }

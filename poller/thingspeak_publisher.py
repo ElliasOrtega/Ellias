@@ -130,6 +130,13 @@ class ThingSpeakPublisher:
                 logging.warning("ThingSpeak rejected the update (response %r) - "
                                 "check the Write API key and the 15 s limit", result)
                 self._reported_ok = False
+            elif not result.isdigit():
+                # A Wi-Fi login page (captive portal) answers in ThingSpeak's place
+                # until the device signs in to the network.
+                logging.warning("ThingSpeak upload failed: the reply was not from ThingSpeak (%r...) - "
+                                "the network probably wants a sign-in: open a web page in the Pi's "
+                                "browser and log in to the Wi-Fi", result[:80])
+                self._reported_ok = False
             elif not self._reported_ok:
                 logging.info("ThingSpeak update OK (entry %s); further successes are not logged", result)
                 self._reported_ok = True

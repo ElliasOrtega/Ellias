@@ -66,6 +66,7 @@
     },
     "minimum_interval_seconds": 15,
     "timeout_seconds": 5,
-    "comment": "Uploads selected readings to a ThingSpeak channel. Set enabled=true and paste the channel's Write API Key (or set the THINGSPEAK_WRITE_API_KEY environment variable instead). Each field (field1..field8, max 8) maps to a reading name from register_map.json. Uploads are throttled to at least 15 s (free tier) and run in the background, so Modbus polling is not slowed down."
+    "ca_bundle": "",
+    "comment": "Uploads selected readings to a ThingSpeak channel. Set enabled=true and paste the channel's Write API Key (or set the THINGSPEAK_WRITE_API_KEY environment variable instead). Each field (field1..field8, max 8) maps to a reading name from register_map.json. Uploads are throttled to at least 15 s (free tier) and run in the background, so Modbus polling is not slowed down. ca_bundle: leave empty to use certifi's certificates; set it to a .pem/.crt path only if your network inspects HTTPS."
   }
 }

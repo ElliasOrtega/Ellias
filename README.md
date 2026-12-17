@@ -196,6 +196,13 @@ Modbus polling. The poller logs the first successful upload and every
 failure (for example "ThingSpeak rejected the update", which usually means
 a wrong key).
 
+**`CERTIFICATE_VERIFY_FAILED`** means the HTTPS certificate of
+api.thingspeak.com couldn't be checked. Run `venv/bin/pip install -r
+requirements.txt` (it installs `certifi`, which the uploader uses), and check
+the Pi's clock with `date`. If you're on a network that inspects HTTPS
+traffic (some campus networks do), get its CA certificate from IT and set
+`thingspeak.ca_bundle` to that file's path.
+
 Setting up the channel: sign in at thingspeak.mathworks.com → **Channels →
 New Channel** → tick Field 1–8 and name them in the same order as `fields`
 (e.g. "Battery V") → **Save Channel**. The key is on the **API Keys** tab

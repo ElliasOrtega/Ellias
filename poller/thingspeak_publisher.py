@@ -18,13 +18,21 @@ Design notes:
   (which takes precedence).
 - ThingSpeak answers an update with the new entry ID, or "0" when it rejects
   it (e.g. sent too soon); rejections are logged.
+- HTTPS certificates are checked against the certifi bundle when it is
+  installed, because a Raspberry Pi's system store is often missing or stale
+  (urlopen then fails with CERTIFICATE_VERIFY_FAILED). "ca_bundle" in
+  config.json can point at another CA file instead, e.g. a campus network's
+  interception certificate.
+- Entries are not given a created_at time: ThingSpeak stamps them on arrival,
+  which is within a second of the reading. A Raspberry Pi has no clock
+  battery, so its own time can be hours off after a reboot without internet.
 """
 
 import logging
 import os
+import ssl
 import threading
 import time
-from datetime import datetime, timezone
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -48,6 +56,7 @@ class ThingSpeakPublisher:
                         or config.get("write_api_key", "")).strip()
         self.url = config.get("update_url", self.UPDATE_URL)
         self.timeout = float(config.get("timeout_seconds", 5))
+        self.ssl_context = self._make_ssl_context(config.get("ca_bundle", ""))
         self.minimum_interval = max(15.0, float(config.get("minimum_interval_seconds", 15))) + SAFETY_MARGIN_SECONDS
         self.last_attempt = 0.0
         self._sending = threading.Lock()   # held while an upload is in flight
@@ -75,6 +84,18 @@ class ThingSpeakPublisher:
             logging.info("ThingSpeak publishing every %.0f s: %s", self.minimum_interval,
                          ", ".join(f"{f}={n}" for f, n in sorted(self.fields.items())))
 
+    @staticmethod
+    def _make_ssl_context(ca_bundle):
+        """CA certificates to verify api.thingspeak.com with: the configured
+        bundle, else certifi's, else the system store."""
+        if ca_bundle:
+            return ssl.create_default_context(cafile=ca_bundle)
+        try:
+            import certifi
+            return ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            return ssl.create_default_context()
+
     def publish(self, sample):
         """Queue one sample for upload if the channel interval has elapsed.
         Returns at once; the upload happens in a background thread."""
@@ -92,11 +113,7 @@ class ThingSpeakPublisher:
             value = sample.get(name)
             if value is not None:
                 payload[field] = value
-        ts = sample.get("timestamp")
-        if ts:
-            # Stamp the entry with the reading's own time, not the upload time.
-            payload["created_at"] = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        if len(payload) <= 2:
+        if len(payload) == 1:   # only the api_key: no readings to send
             self._sending.release()
             logging.warning("ThingSpeak: none of the configured readings are in this sample")
             return
@@ -107,7 +124,7 @@ class ThingSpeakPublisher:
             req = Request(self.url, data=urlencode(payload).encode("utf-8"),
                           headers={"Content-Type": "application/x-www-form-urlencoded"},
                           method="POST")
-            with urlopen(req, timeout=self.timeout) as response:
+            with urlopen(req, timeout=self.timeout, context=self.ssl_context) as response:
                 result = response.read().decode("utf-8").strip()
             if not result or result == "0":
                 logging.warning("ThingSpeak rejected the update (response %r) - "
@@ -117,7 +134,12 @@ class ThingSpeakPublisher:
                 logging.info("ThingSpeak update OK (entry %s); further successes are not logged", result)
                 self._reported_ok = True
         except Exception as exc:
-            logging.warning("ThingSpeak upload failed: %s", exc)
+            hint = ""
+            if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+                hint = (" - the HTTPS certificate couldn't be checked: run 'venv/bin/pip install certifi' "
+                        "and check the Pi's date and time (date); on a network that inspects HTTPS, "
+                        "set thingspeak.ca_bundle to its certificate file")
+            logging.warning("ThingSpeak upload failed: %s%s", exc, hint)
             self._reported_ok = False
         finally:
             self._sending.release()
